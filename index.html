@@ -118,6 +118,27 @@
     border-radius: 11px; padding: 10px 12px; font-size: 14px;
   }
   ul.notes li .mark { color: var(--accent); font-weight: 700; }
+  ul.notes li.check { grid-template-columns: 20px 1fr; cursor: pointer; }
+  ul.notes li.check input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
+  ul.notes li.check.done { border-color: rgba(79,209,165,.45); }
+  ul.notes li.check.done .t { color: var(--muted); }
+  #measured {
+    margin: 0 0 16px; padding: 12px; border-radius: 12px;
+    border: 1px solid var(--line); background: var(--panel-2);
+  }
+  #measured h3 {
+    margin: 0 0 9px; font-size: 11.5px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .1em;
+  }
+  .swatches { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 11px; }
+  .swatch { width: 64px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; text-align: center; }
+  .swatch i { display: block; height: 30px; }
+  .swatch b {
+    display: block; padding: 4px 0; color: var(--muted);
+    font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .stats { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 0; font-size: 12.5px; color: var(--muted); }
+  .stats b { color: var(--ink); font-weight: 600; }
   .qa { display: flex; gap: 8px; margin-top: 8px; }
   .qa input { flex: 1; }
   #answers { display: grid; gap: 10px; margin-top: 12px; }
@@ -201,11 +222,18 @@
         what to notice, and a short answer to any question you ask about it.
       </div>
 
+      <div id="measured" hidden>
+        <h3>Measured in this tab</h3>
+        <div class="swatches" id="swatches"></div>
+        <p class="stats" id="stats"></p>
+      </div>
+
       <article id="reading" hidden>
         <h3 id="card-title"></h3>
         <p id="card-what"><span id="what"></span> <span class="conf" id="conf"></span></p>
         <p id="overview"></p>
         <ul class="notes" id="notes"></ul>
+        <p class="fine" id="confirmed" hidden></p>
         <div class="row" style="margin-top:0">
           <button id="btn-speak">Read aloud</button>
           <button class="ghost" id="btn-stop-speak" hidden>Stop</button>
@@ -396,11 +424,103 @@ function shrink(source, width, height) {
   return canvas.toDataURL("image/jpeg", 0.82);
 }
 
+/* Nothing here talks to a model: the photo is measured on a canvas in this tab, so
+   the palette and the sharpness are facts about the picture, not claims about it. */
+function measurePhoto(img) {
+  const W = 120;
+  const H = Math.max(1, Math.round((W * img.naturalHeight) / img.naturalWidth));
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, W, H);
+  const { data } = ctx.getImageData(0, 0, W, H);
+  const luma = new Float32Array(W * H);
+  const buckets = new Map();
+  let sum = 0;
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    luma[p] = y;
+    sum += y;
+    // 3 bits per channel: close shades merge into one swatch instead of six near-identical ones.
+    const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+    const bucket = buckets.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+    bucket.n++;
+    bucket.r += r;
+    bucket.g += g;
+    bucket.b += b;
+    buckets.set(key, bucket);
+  }
+  let edge = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W - 1; x++) edge += Math.abs(luma[y * W + x + 1] - luma[y * W + x]);
+  }
+  const total = W * H;
+  const palette = [...buckets.values()]
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 4)
+    .map((bucket) => ({
+      hex: `#${[bucket.r, bucket.g, bucket.b]
+        .map((v) => Math.round(v / bucket.n).toString(16).padStart(2, "0"))
+        .join("")}`,
+      share: Math.round((bucket.n / total) * 100),
+    }));
+  return {
+    width: img.naturalWidth,
+    height: img.naturalHeight,
+    brightness: Math.round((sum / total / 255) * 100),
+    detail: Math.max(0, Math.min(100, Math.round((edge / total) * 4))),
+    palette,
+  };
+}
+
+function detailLabel(detail) {
+  if (detail >= 45) return "sharp";
+  if (detail >= 20) return "usable";
+  return "soft — a steadier photo would read better";
+}
+
+function paintMeasure(measured) {
+  const swatches = $("swatches");
+  swatches.textContent = "";
+  for (const { hex, share } of measured.palette) {
+    const cell = document.createElement("div");
+    cell.className = "swatch";
+    cell.title = `${hex} covers about ${share}% of the photo`;
+    const fill = document.createElement("i");
+    fill.style.background = hex;
+    const label = document.createElement("b");
+    label.textContent = `${hex.slice(1).toUpperCase()} ${share}%`;
+    cell.append(fill, label);
+    swatches.append(cell);
+  }
+
+  const stats = $("stats");
+  stats.textContent = "";
+  const pairs = [
+    ["brightness", `${measured.brightness}%`],
+    ["edge detail", `${measured.detail}/100 · ${detailLabel(measured.detail)}`],
+    ["photo", `${measured.width}×${measured.height}`],
+  ];
+  for (const [key, value] of pairs) {
+    const span = document.createElement("span");
+    span.append(`${key} `);
+    const strong = document.createElement("b");
+    strong.textContent = value;
+    span.append(strong);
+    stats.append(span);
+  }
+  $("measured").hidden = false;
+}
+
 function usePhoto(dataUrl) {
   stopStream();
   state.photo = dataUrl;
   state.reading = null;
   $("answers").textContent = "";
+  $("measured").hidden = true;
+  $("confirmed").hidden = true;
   const img = $("shot");
   img.src = dataUrl;
   img.hidden = false;
@@ -411,6 +531,12 @@ function usePhoto(dataUrl) {
   $("btn-camera").textContent = "Start camera";
   $("reading").hidden = true;
   $("placeholder").hidden = false;
+
+  // Measure the bytes we are about to explain; a late load must not overwrite a newer photo.
+  const probe = new Image();
+  probe.onload = () => { if (state.photo === dataUrl) paintMeasure(measurePhoto(probe)); };
+  probe.src = dataUrl;
+
   explain();
 }
 
@@ -517,6 +643,19 @@ function parseReading(content) {
   };
 }
 
+function paintConfirmed(boxes) {
+  const line = $("confirmed");
+  line.hidden = boxes.length === 0;
+  if (!boxes.length) {
+    line.textContent = "";
+    return;
+  }
+  const done = boxes.filter((box) => box.checked).length;
+  line.textContent = done === boxes.length
+    ? `All ${boxes.length} confirmed with your own eyes.`
+    : `${done} of ${boxes.length} confirmed with your own eyes — tick the ones you can actually see.`;
+}
+
 function paintReading(reading) {
   state.reading = reading;
   $("placeholder").hidden = true;
@@ -531,16 +670,34 @@ function paintReading(reading) {
   const notes = $("notes");
   notes.textContent = "";
   const items = reading.noticing.length ? reading.noticing : [reading.uncertain];
+  const boxes = [];
   items.forEach((note, index) => {
     const li = document.createElement("li");
-    const mark = document.createElement("span");
-    mark.className = "mark";
-    mark.textContent = String(index + 1);
     const text = document.createElement("span");
     text.textContent = note;
-    li.append(mark, text);
+    if (reading.noticing.length) {
+      // The model says what to look for; the person confirms it. This tick is the
+      // only claim on the page that comes from human eyes rather than the model.
+      li.className = "check";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("aria-label", `I can see this myself: ${note}`);
+      box.addEventListener("change", () => {
+        li.classList.toggle("done", box.checked);
+        paintConfirmed(boxes);
+      });
+      boxes.push(box);
+      li.append(box, text);
+    } else {
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = String(index + 1);
+      text.className = "t";
+      li.append(mark, text);
+    }
     notes.append(li);
   });
+  paintConfirmed(boxes);
   if (reading.uncertain && reading.noticing.length) {
     const li = document.createElement("li");
     const mark = document.createElement("span");
@@ -676,6 +833,9 @@ function boot() {
     $("viewer-empty").hidden = false;
     $("btn-retake").hidden = true;
     $("reading").hidden = true;
+    $("measured").hidden = true;
+    $("confirmed").hidden = true;
+    $("notes").textContent = "";
     $("placeholder").hidden = false;
     $("answers").textContent = "";
     setStatus("Take another picture.");

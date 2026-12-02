@@ -33,6 +33,16 @@ Live: https://rekty.github.io/fieldglass/
 5. **Listen.** `POST https://gen.pollinations.ai/v1/audio/speech` with
    `openai/tts-1` reads the reading back.
 
+**Measured in this tab, not by the model.** As soon as a photo is loaded the page draws it
+onto a 120 px canvas and reports what it can see for itself: the four dominant colours with
+the share of pixels each covers, the mean brightness, and an edge-detail score labelled
+sharp / usable / soft. Nothing leaves the browser for this, and those numbers describe the
+file rather than the thing in it.
+
+**You confirm the model.** The three "what to notice" lines are checkboxes: ticking them
+counts how many you can actually see, so the page closes with a claim that came from your
+own eyes instead of from the model.
+
 Every model call bills **your own** Pollinations balance.
 
 ## Models

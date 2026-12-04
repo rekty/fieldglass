@@ -422,6 +422,20 @@ function nextMode() {
   return "second";
 }
 
+/* A pending closer photo must not outlive the attempt to take it. When the visitor
+   cancels the picker, hands over a file that will not decode, or presses Retake,
+   the flag is dropped, so the next photo starts a new reading instead of being
+   revised into the old one. */
+function cancelSecond(message = "") {
+  const wasPending = state.awaitingSecond;
+  state.awaitingSecond = false;
+  if (wasPending) {
+    $("btn-followup").textContent = state.secondPhoto ? "Another closer photo" : "Closer photo";
+    if (message) setStatus(message);
+  }
+  return wasPending;
+}
+
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus("This browser has no camera API. Use “Choose a photo” instead.", true);
@@ -445,7 +459,10 @@ async function startCamera() {
         : "Point at something and press Take picture.",
     );
   } catch (error) {
-    setStatus(`Camera unavailable (${error.name || error.message}). Use “Choose a photo” instead.`, true);
+    // The closer photo stays pending on purpose: the visitor can still deliver it
+    // with “Choose a photo”, and dropping the flag here would silently turn that
+    // file into a fresh first photo.
+    setStatus(`Camera unavailable (${error.name || error.message}). Use “Choose a photo” for the closer photo instead.`, true);
   }
 }
 
@@ -612,22 +629,35 @@ function loadSample() {
   setStatus("Loading the sample photo…");
   const img = new Image();
   img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight), "first");
-  img.onerror = () => setStatus("Could not load the sample photo. Use “Choose a photo” instead.", true);
+  img.onerror = () => {
+    cancelSecond();
+    setStatus("Could not load the sample photo. Use “Choose a photo” instead.", true);
+  };
   img.src = "docs/sample.jpg";
 }
 
 function pickFile(event) {
   const file = event.target.files?.[0];
-  if (!file) return;
+  event.target.value = "";
+  if (!file) {
+    cancelSecond("No photo chosen. The closer photo is cancelled.");
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
     img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight), nextMode());
-    img.onerror = () => setStatus("That file is not an image this browser can read.", true);
+    img.onerror = () => {
+      cancelSecond();
+      setStatus("That file is not an image this browser can read.", true);
+    };
     img.src = String(reader.result);
   };
+  reader.onerror = () => {
+    cancelSecond();
+    setStatus("That file could not be read from this device.", true);
+  };
   reader.readAsDataURL(file);
-  event.target.value = "";
 }
 
 /* ---------------- the model calls ---------------- */
@@ -996,8 +1026,10 @@ function boot() {
   $("btn-file").onclick = () => $("file").click();
   $("btn-sample").onclick = loadSample;
   $("file").onchange = pickFile;
+  $("file").addEventListener("cancel", () => cancelSecond("No photo chosen. The closer photo is cancelled."));
   $("btn-followup").onclick = closerPhoto;
   $("btn-retake").onclick = () => {
+    cancelSecond();
     state.photo = null;
     state.firstPhoto = null;
     state.secondPhoto = null;

@@ -139,6 +139,20 @@
   }
   .stats { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 0; font-size: 12.5px; color: var(--muted); }
   .stats b { color: var(--ink); font-weight: 600; }
+  #revision { margin: 0 0 10px; color: var(--accent); }
+  #settled {
+    margin: 0 0 12px; padding: 9px 11px; border-radius: 10px;
+    border: 1px solid rgba(233,185,73,.35); background: rgba(233,185,73,.08);
+    color: var(--ink); font-size: 13.5px;
+  }
+  #settled b { color: var(--accent-2); font-weight: 650; }
+  .pair { display: flex; gap: 10px; margin: 0 0 12px; }
+  .pair figure { margin: 0; flex: 1; min-width: 0; }
+  .pair img {
+    width: 100%; display: block; border-radius: 9px; border: 1px solid var(--line);
+    aspect-ratio: 4 / 3; object-fit: cover;
+  }
+  .pair figcaption { padding-top: 3px; font-size: 11.5px; color: var(--muted); }
   .qa { display: flex; gap: 8px; margin-top: 8px; }
   .qa input { flex: 1; }
   #answers { display: grid; gap: 10px; margin-top: 12px; }
@@ -231,11 +245,18 @@
       <article id="reading" hidden>
         <h3 id="card-title"></h3>
         <p id="card-what"><span id="what"></span> <span class="conf" id="conf"></span></p>
+        <p class="fine" id="revision" hidden></p>
+        <div class="pair" id="pair" hidden>
+          <figure><img id="pair-first" alt="The first photo"><figcaption>First photo</figcaption></figure>
+          <figure><img id="pair-second" alt="The closer photo"><figcaption>The closer photo</figcaption></figure>
+        </div>
         <p id="overview"></p>
+        <p id="settled" hidden></p>
         <ul class="notes" id="notes"></ul>
         <p class="fine" id="confirmed" hidden></p>
         <div class="row" style="margin-top:0">
           <button id="btn-speak">Read aloud</button>
+          <button class="ghost" id="btn-followup">Closer photo</button>
           <button class="ghost" id="btn-stop-speak" hidden>Stop</button>
         </div>
         <div class="qa">
@@ -283,8 +304,11 @@ const MAX_EDGE = 1024;
 const $ = (id) => document.getElementById(id);
 const state = {
   token: null,
-  photo: null,      // data URL of the current picture
-  reading: null,    // last structured reading
+  photo: null,           // data URL of the picture on screen
+  firstPhoto: null,      // the photo the reading was made from
+  secondPhoto: null,     // the closer photo the reading was revised against
+  reading: null,         // last structured reading
+  awaitingSecond: false, // the next capture or file is the closer photo
   stream: null,
   busy: false,
   poll: null,
@@ -392,6 +416,12 @@ function stopStream() {
   }
 }
 
+function nextMode() {
+  if (!state.awaitingSecond) return "first";
+  state.awaitingSecond = false;
+  return "second";
+}
+
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus("This browser has no camera API. Use “Choose a photo” instead.", true);
@@ -409,7 +439,11 @@ async function startCamera() {
     $("viewer-empty").hidden = true;
     $("btn-capture").disabled = false;
     $("btn-camera").textContent = "Camera is on";
-    setStatus("Point at something and press Take picture.");
+    setStatus(
+      state.awaitingSecond
+        ? "Fill the frame with the detail the reading asked about, then press Take picture."
+        : "Point at something and press Take picture.",
+    );
   } catch (error) {
     setStatus(`Camera unavailable (${error.name || error.message}). Use “Choose a photo” instead.`, true);
   }
@@ -514,13 +548,38 @@ function paintMeasure(measured) {
   $("measured").hidden = false;
 }
 
-function usePhoto(dataUrl) {
+function paintPair() {
+  const pair = $("pair");
+  if (!state.firstPhoto || !state.secondPhoto) { pair.hidden = true; return; }
+  $("pair-first").src = state.firstPhoto;
+  $("pair-second").src = state.secondPhoto;
+  pair.hidden = false;
+}
+
+/* One capture path, two destinations: the first photo starts a reading, a closer
+   photo revises the reading that is already on screen instead of replacing it. */
+function usePhoto(dataUrl, mode = "first") {
+  if (mode === "second" && state.firstPhoto) {
+    stopStream();
+    state.secondPhoto = dataUrl;
+    paintPair();
+    $("btn-followup").textContent = "Another closer photo";
+    refine();
+    return;
+  }
   stopStream();
   state.photo = dataUrl;
+  state.firstPhoto = dataUrl;
+  state.secondPhoto = null;
+  state.awaitingSecond = false;
   state.reading = null;
   $("answers").textContent = "";
   $("measured").hidden = true;
   $("confirmed").hidden = true;
+  $("pair").hidden = true;
+  $("revision").hidden = true;
+  $("settled").hidden = true;
+  $("btn-followup").textContent = "Closer photo";
   const img = $("shot");
   img.src = dataUrl;
   img.hidden = false;
@@ -546,13 +605,13 @@ function capture() {
     setStatus("The camera is not ready yet. Give it a second, then press Take picture again.", true);
     return;
   }
-  usePhoto(shrink(video, video.videoWidth, video.videoHeight));
+  usePhoto(shrink(video, video.videoWidth, video.videoHeight), nextMode());
 }
 
 function loadSample() {
   setStatus("Loading the sample photo…");
   const img = new Image();
-  img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight));
+  img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight), "first");
   img.onerror = () => setStatus("Could not load the sample photo. Use “Choose a photo” instead.", true);
   img.src = "docs/sample.jpg";
 }
@@ -563,7 +622,7 @@ function pickFile(event) {
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
-    img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight));
+    img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight), nextMode());
     img.onerror = () => setStatus("That file is not an image this browser can read.", true);
     img.src = String(reader.result);
   };
@@ -592,29 +651,71 @@ const SYSTEM = [
   "- uncertain: one sentence naming what a closer or second photo would settle. If nothing is uncertain, say what else is worth a photo.",
 ].join("\n");
 
-async function callVision(model, question, focus) {
-  const lines = [`Look-for: ${focus}.`, "Explain this photo."];
+const SYSTEM_FOLLOW = [
+  SYSTEM,
+  "",
+  "A second, closer photo of the same subject is attached after the first one.",
+  "Use both photos: keep what the first showed, correct what the closer photo contradicts, and only raise confidence when the closer photo shows the identifying features.",
+  '- Add a "settled" key: one sentence naming what the closer photo settled about the first reading. If it settled nothing, say what is still not visible.',
+].join("\n");
+
+async function callVision(model, question, focus, { second = false } = {}) {
+  const lines = [`Look-for: ${focus}.`];
+  if (second) {
+    lines.push("Two photos of the same subject follow: the first one, then a closer one.");
+    if (state.reading) {
+      lines.push(
+        `Your earlier reading of the first photo was: ${JSON.stringify({
+          title: state.reading.title,
+          what: state.reading.what,
+          confidence: state.reading.confidence,
+          uncertain: state.reading.uncertain,
+        })}`,
+      );
+    }
+  } else {
+    lines.push("Explain this photo.");
+  }
   if (question) lines.push(`The user also asks: ${question}`);
-  const body = {
-    model,
-    response_format: { type: "json_object" },
-    temperature: 0.4,
-    messages: [
-      { role: "system", content: SYSTEM },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: lines.join("\n") },
-          { type: "image_url", image_url: { url: state.photo } },
-        ],
-      },
-    ],
-  };
-  const res = await fetch(`${GEN}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${state.token}` },
-    body: JSON.stringify(body),
+
+  const urls = second && state.secondPhoto ? [state.firstPhoto, state.secondPhoto] : [state.photo];
+  const parts = [{ type: "text", text: lines.join("\n") }];
+  urls.forEach((url, index) => {
+    if (second && urls.length > 1) parts.push({ type: "text", text: index === 0 ? "First photo:" : "Closer photo:" });
+    parts.push({ type: "image_url", image_url: { url } });
   });
+
+  const send = (content, system) =>
+    fetch(`${GEN}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({
+        model,
+        response_format: { type: "json_object" },
+        temperature: 0.4,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content },
+        ],
+      }),
+    });
+
+  let res = await send(parts, second ? SYSTEM_FOLLOW : SYSTEM);
+  if (!res.ok && second) {
+    // A deployment that takes one image per message would reject the pair. Retry
+    // with the closer photo alone; the earlier reading is already in the prompt.
+    const firstStatus = res.status;
+    const closerOnly = [
+      { type: "text", text: lines.join("\n") },
+      { type: "image_url", image_url: { url: state.secondPhoto } },
+    ];
+    const retry = await send(closerOnly, SYSTEM_FOLLOW);
+    if (!retry.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`${firstStatus} ${text.slice(0, 220)}`);
+    }
+    res = retry;
+  }
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text.slice(0, 220)}`);
   let data;
@@ -630,7 +731,8 @@ function parseReading(content) {
   if (fence) text = fence[1].trim();
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
-  if (start > 0 || end < text.length - 1) text = text.slice(start, end + 1);
+  if (start === -1 || end === -1) throw new Error("the model sent no JSON object");
+  text = text.slice(start, end + 1);
   const raw = JSON.parse(text);
   const confidence = ["high", "medium", "low"].includes(raw.confidence) ? raw.confidence : "medium";
   return {
@@ -640,6 +742,7 @@ function parseReading(content) {
     overview: String(raw.overview || "").slice(0, 800),
     noticing: (Array.isArray(raw.noticing) ? raw.noticing : []).slice(0, 3).map((n) => String(n).slice(0, 240)),
     uncertain: String(raw.uncertain || "").slice(0, 300),
+    settled: String(raw.settled || "").slice(0, 300),
   };
 }
 
@@ -656,7 +759,7 @@ function paintConfirmed(boxes) {
     : `${done} of ${boxes.length} confirmed with your own eyes — tick the ones you can actually see.`;
 }
 
-function paintReading(reading) {
+function paintReading(reading, meta = {}) {
   state.reading = reading;
   $("placeholder").hidden = true;
   $("reading").hidden = false;
@@ -666,6 +769,27 @@ function paintReading(reading) {
   conf.textContent = `${reading.confidence} confidence`;
   conf.className = `conf ${reading.confidence}`;
   $("overview").textContent = reading.overview;
+
+  const revision = $("revision");
+  if (meta.revision > 1) {
+    revision.hidden = false;
+    revision.textContent = `Revision ${meta.revision} · the first reading, checked against the closer photo.`;
+  } else {
+    revision.hidden = true;
+    revision.textContent = "";
+  }
+
+  const settled = $("settled");
+  if (meta.revision > 1 && reading.settled) {
+    const lead = document.createElement("b");
+    lead.textContent = "Settled by the closer photo: ";
+    settled.textContent = "";
+    settled.append(lead, reading.settled);
+    settled.hidden = false;
+  } else {
+    settled.hidden = true;
+    settled.textContent = "";
+  }
 
   const notes = $("notes");
   notes.textContent = "";
@@ -744,6 +868,52 @@ function addAnswer(question, answer) {
   a.textContent = answer;
   wrap.append(q, a);
   $("answers").prepend(wrap);
+}
+
+/* The reading always ends with "a closer photo would settle X". This is the button
+   that lets the visitor take exactly that photo, and the reading is re-made
+   against both frames instead of starting over from nothing. */
+function closerPhoto() {
+  if (!state.firstPhoto) {
+    setStatus("Take a first photo before the closer one.", true);
+    return;
+  }
+  state.awaitingSecond = true;
+  if (state.stream) {
+    $("btn-capture").disabled = !state.stream;
+    setStatus("Fill the frame with the detail the reading asked about, then press Take picture.");
+    return;
+  }
+  $("btn-camera").textContent = "Start camera";
+  startCamera();
+}
+
+async function refine() {
+  if (state.busy) return;
+  if (!state.token) {
+    setStatus("Sign in first: the revision is generated with your own Pollinations balance.", true);
+    return;
+  }
+  if (!state.firstPhoto || !state.secondPhoto) {
+    setStatus("Take the closer photo first.", true);
+    return;
+  }
+  state.busy = true;
+  $("btn-ask").disabled = true;
+  $("btn-followup").disabled = true;
+  const model = $("model").value;
+  try {
+    setStatus(`Comparing the two photos with ${model}…`);
+    const reading = parseReading(await callVision(model, null, $("focus").value, { second: true }));
+    paintReading(reading, { revision: 2 });
+    setStatus(`Revised: “${reading.title}” (${reading.confidence} confidence).`);
+  } catch (error) {
+    setStatus(`The revision failed: ${error.message}`, true);
+  } finally {
+    state.busy = false;
+    $("btn-ask").disabled = false;
+    $("btn-followup").disabled = false;
+  }
 }
 
 async function ask() {
@@ -826,9 +996,17 @@ function boot() {
   $("btn-file").onclick = () => $("file").click();
   $("btn-sample").onclick = loadSample;
   $("file").onchange = pickFile;
+  $("btn-followup").onclick = closerPhoto;
   $("btn-retake").onclick = () => {
     state.photo = null;
+    state.firstPhoto = null;
+    state.secondPhoto = null;
+    state.awaitingSecond = false;
     state.reading = null;
+    $("pair").hidden = true;
+    $("revision").hidden = true;
+    $("settled").hidden = true;
+    $("btn-followup").textContent = "Closer photo";
     $("shot").hidden = true;
     $("viewer-empty").hidden = false;
     $("btn-retake").hidden = true;

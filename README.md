@@ -30,7 +30,15 @@ Live: https://rekty.github.io/fieldglass/
    not show the identifying features, and `uncertain` names what is missing.
 4. **Ask more.** The same model with the same photo and one question, appended under
    the reading.
-5. **Listen.** `POST https://gen.pollinations.ai/v1/audio/speech` with
+5. **Settle it with a closer photo.** Every reading ends by naming what a closer
+   photo would settle. **Closer photo** starts the camera (or the picker) again;
+   the second frame is sent together with the first in one request
+   (`image_url` × 2, plus the earlier reading as text), and the reading is
+   re-made rather than restarted: the card shows `Revision 2`, both photos side by
+   side, and the sentence the model returns under `settled`. If a deployment
+   rejects two images in one message, the page retries with the closer photo alone
+   — the earlier reading is already in the prompt — so the revision still happens.
+6. **Listen.** `POST https://gen.pollinations.ai/v1/audio/speech` with
    `openai/tts-1` reads the reading back.
 
 **Measured in this tab, not by the model.** As soon as a photo is loaded the page draws it
@@ -72,7 +80,7 @@ A camera needs `https` or `localhost`. Without one, use **Choose a photo** or
 
 | Path | What |
 |---|---|
-| `index.html` | the whole app: UI, device sign-in, camera and photo handling, prompt, reading card, read-aloud |
+| `index.html` | the whole app: UI, device sign-in, camera and photo handling, first reading, closer-photo revision, read-aloud |
 | `docs/screenshot.png` | the app showing a reading |
 | `docs/badge-made-with.svg` | the official “Made with pollinations.ai” badge, vendored so the page does not depend on another host |
 

@@ -1,4 +1,10 @@
-# Fieldglass
+# Two Frames
+
+Two frames of the same thing, one reading. The first photo gets the reading; the
+**closer photo** the reading itself asks for revises it, with both frames sent in one
+request. (The page used to be called Fieldglass — renamed because another submission in
+the same quest already used that name. The repository slug stays `fieldglass` so the
+live GitHub Pages URL keeps working.)
 
 [![Made with pollinations.ai](https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg)](https://pollinations.ai/?ref=badge) [![Made with pollinations.ai](docs/badge-made-with.svg)](https://pollinations.ai/?ref=badge)
 
@@ -12,11 +18,12 @@ Live: https://rekty.github.io/fieldglass/
 
 ## How it works
 
-1. **Sign in with Pollinations.** The page runs Pollinations' device flow
-   (`POST https://enter.pollinations.ai/api/device/code`, then polls
-   `/api/device/token`). You approve a short code in the browser; the access token
-   stays in `sessionStorage` for that tab only. Nothing is pasted, and the page holds
-   no owner key.
+1. **Sign in with Pollinations.** The header carries the official `<polli-connect>`
+   element (`@pollinations/ui`, `budget="5" expiry="7"`). Clicking it opens the
+   `enter.pollinations.ai/authorize` consent screen for this origin, which issues a
+   budget-scoped app key; the page reads that key from the element's `apiKey` property
+   and keeps it in memory for the tab only. Nothing is pasted, nothing is stored, and
+   the page holds no owner key of its own.
 2. **Take a picture.** `getUserMedia` with `facingMode: environment`, the photo
    picker (`capture="environment"`) when there is no camera, or **Try a sample
    photo** (`docs/sample.jpg`) to see a reading without a camera at all. The frame is
@@ -80,7 +87,7 @@ A camera needs `https` or `localhost`. Without one, use **Choose a photo** or
 
 | Path | What |
 |---|---|
-| `index.html` | the whole app: UI, device sign-in, camera and photo handling, first reading, closer-photo revision, read-aloud |
+| `index.html` | the whole app: UI, `<polli-connect>` sign-in, camera and photo handling, first reading, closer-photo revision, read-aloud |
 | `docs/screenshot.png` | the app showing a reading |
 | `docs/badge-made-with.svg` | the official “Made with pollinations.ai” badge, vendored so the page does not depend on another host |
 

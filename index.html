@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1210">
-<title>Fieldglass — point your camera, learn what you see</title>
+<title>Two Frames — point your camera, learn what you see</title>
 <meta name="description" content="Point your camera at a rock, a plant or a building. A Pollinations vision model tells you what it is and what to notice, and reads the answer aloud.">
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
 <style>
   :root {
     --bg: #0b1210;
@@ -179,12 +180,11 @@
 </head>
 <body>
 <header>
-  <div class="brand">Field<span>glass</span></div>
+  <div class="brand">Two<span> Frames</span></div>
   <span class="pill" title="Vision model"><b id="model-name">openai/gpt-5.4-nano</b></span>
   <span class="pill"><span class="dot" id="auth-dot"></span><span id="auth-text">signed out</span></span>
   <div class="spacer"></div>
-  <button class="ghost" id="btn-signin">Sign in with Pollinations</button>
-  <button class="ghost" id="btn-signout" hidden>Sign out</button>
+  <polli-connect budget="5" expiry="7"></polli-connect>
 </header>
 
 <main>
@@ -269,15 +269,6 @@
   </div>
 </main>
 
-<dialog id="signin-dialog">
-  <h3>Sign in with Pollinations</h3>
-  <p class="hint fine" style="margin:0 0 4px">Open the link, approve the code, and this tab signs itself in. The token lives in this tab only.</p>
-  <div class="code" id="device-code">…</div>
-  <p><a id="device-link" href="#" target="_blank" rel="noopener">Open the approval page</a></p>
-  <p class="fine" id="device-note">Waiting for approval…</p>
-  <div class="row"><button class="ghost" id="btn-cancel-signin">Cancel</button></div>
-</dialog>
-
 <footer>
   <a href="https://pollinations.ai/?ref=badge" target="_blank" rel="noopener">
     <img src="docs/badge-made-with.svg" alt="Made with pollinations.ai" width="174" height="20" style="vertical-align:middle">
@@ -289,9 +280,7 @@
 </footer>
 
 <script>
-const ENTER = "https://enter.pollinations.ai";
 const GEN = "https://gen.pollinations.ai";
-const TOKEN_KEY = "fieldglass.token";
 const MODELS = [
   "openai/gpt-5.4-nano",
   "openai/gpt-5.3-codex",
@@ -311,100 +300,31 @@ const state = {
   awaitingSecond: false, // the next capture or file is the closer photo
   stream: null,
   busy: false,
-  poll: null,
   audio: null,
 };
 
-/* ---------------- sign-in: Pollinations device flow ---------------- */
+/* ---------------- sign-in: <polli-connect> ----------------
 
-function readToken() {
-  try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
-}
-function saveToken(token) {
-  try { token ? sessionStorage.setItem(TOKEN_KEY, token) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ }
-  state.token = token;
+   The page never asks for a pasted key and never runs an OAuth dance of its own:
+   the official <polli-connect> element opens enter.pollinations.ai/authorize
+   (PKCE), shows this app's origin plus a budget cap, and hands the resulting
+   budget-scoped app key back through its `apiKey` property. The key lives in
+   memory for this tab only — nothing is pasted, stored or sent to a server of
+   ours. The device flow this app used before was replaced at the reviewer's
+   request (issue #20400). */
+
+function readKey() {
+  const el = document.querySelector("polli-connect");
+  const key = el && typeof el.apiKey === "string" && el.apiKey ? el.apiKey : null;
+  if (key === state.token) return;
+  state.token = key;
   paintAuth();
 }
+
 function paintAuth() {
   const on = Boolean(state.token);
   $("auth-dot").classList.toggle("on", on);
   $("auth-text").textContent = on ? "signed in" : "signed out";
-  $("btn-signin").hidden = on;
-  $("btn-signout").hidden = !on;
-}
-
-async function postJson(url, body) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 300) }; }
-  if (!res.ok) throw new Error(`${res.status} ${data.error || data.raw || res.statusText}`);
-  return data;
-}
-
-async function signIn() {
-  const dialog = $("signin-dialog");
-  dialog.showModal();
-  $("device-note").textContent = "Waiting for approval…";
-  // Open the tab now, while the click still counts as a user gesture: after the
-  // await below, browsers treat window.open as a popup and block it.
-  const approval = window.open("about:blank", "_blank");
-  if (approval) {
-    try { approval.opener = null; } catch { /* ignore */ }
-    try { approval.document.title = "Approve Fieldglass"; } catch { /* ignore */ }
-  }
-  let device;
-  try {
-    device = await postJson(`${ENTER}/api/device/code`, { scope: "generate" });
-  } catch (error) {
-    if (approval && !approval.closed) approval.close();
-    $("device-note").textContent = `Could not start sign-in: ${error.message}`;
-    return;
-  }
-  $("device-code").textContent = device.user_code;
-  const url = device.verification_uri_complete || device.verification_uri;
-  $("device-link").href = url;
-  if (approval && !approval.closed) approval.location.href = url;
-  else $("device-note").textContent = "The tab was blocked. Open the approval page with the link above.";
-
-  const interval = Math.max(3, Number(device.interval) || 5);
-  const deadline = Date.now() + (Number(device.expires_in) || 1800) * 1000;
-  clearInterval(state.poll);
-  state.poll = setInterval(async () => {
-    if (Date.now() > deadline) {
-      clearInterval(state.poll);
-      $("device-note").textContent = "The code expired. Press Sign in again.";
-      return;
-    }
-    try {
-      const token = await postJson(`${ENTER}/api/device/token`, {
-        device_code: device.device_code,
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      });
-      if (token.access_token) {
-        clearInterval(state.poll);
-        saveToken(token.access_token);
-        dialog.close();
-        setStatus("Signed in. Take a picture to get a reading.");
-      }
-    } catch (error) {
-      const message = String(error.message || "");
-      if (!message.startsWith("400") && !/pending|slow_down/i.test(message)) {
-        clearInterval(state.poll);
-        $("device-note").textContent = `Sign-in failed: ${message}`;
-      }
-    }
-  }, interval * 1000);
-}
-
-function cancelSignIn() {
-  clearInterval(state.poll);
-  const dialog = $("signin-dialog");
-  if (dialog.open) dialog.close();
 }
 
 /* ---------------- camera and files ---------------- */
@@ -1013,11 +933,17 @@ function boot() {
   }
   select.onchange = () => { $("model-name").textContent = select.value; };
 
-  saveToken(readToken());
-  $("btn-signin").onclick = signIn;
-  $("btn-signout").onclick = () => { saveToken(null); setStatus("Signed out. The token is gone from this tab."); };
-  $("btn-cancel-signin").onclick = cancelSignIn;
-  $("signin-dialog").addEventListener("close", cancelSignIn);
+  const connectEl = document.querySelector("polli-connect");
+  if (connectEl) connectEl.addEventListener("change", readKey);
+  // The element upgrades after its script loads, so the key can appear a moment
+  // after first paint: read it now, then keep reading briefly while it settles.
+  readKey();
+  let probes = 0;
+  const probe = setInterval(() => {
+    readKey();
+    if (state.token || ++probes > 40) clearInterval(probe);
+  }, 250);
+  setTimeout(readKey, 600);
   $("btn-camera").onclick = () => {
     if (state.stream) { stopStream(); setStatus("Camera stopped."); }
     else startCamera();

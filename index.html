@@ -545,10 +545,40 @@ function capture() {
   usePhoto(shrink(video, video.videoWidth, video.videoHeight), nextMode());
 }
 
+/* The sample button follows the same rule as the camera and the picker: while a
+   closer photo is pending it hands over a closer crop of the same sample, so the
+   demo exercises the two-photo revision instead of restarting the reading. */
+function centreCrop(img) {
+  const side = Math.round(Math.min(img.naturalWidth, img.naturalHeight) * 0.45);
+  const canvas = document.createElement("canvas");
+  canvas.width = side;
+  canvas.height = side;
+  canvas.getContext("2d").drawImage(
+    img,
+    Math.round((img.naturalWidth - side) / 2),
+    Math.round((img.naturalHeight - side) / 2),
+    side,
+    side,
+    0,
+    0,
+    side,
+    side
+  );
+  return canvas;
+}
+
 function loadSample() {
-  setStatus("Loading the sample photo…");
+  const mode = nextMode();
+  const closer = mode === "second";
+  setStatus(closer ? "Loading a closer sample of the same photo…" : "Loading the sample photo…");
   const img = new Image();
-  img.onload = () => usePhoto(shrink(img, img.naturalWidth, img.naturalHeight), "first");
+  img.onload = () => {
+    const source = closer ? centreCrop(img) : img;
+    usePhoto(
+      shrink(source, source.width || img.naturalWidth, source.height || img.naturalHeight),
+      mode
+    );
+  };
   img.onerror = () => {
     cancelSecond();
     setStatus("Could not load the sample photo. Use “Choose a photo” instead.", true);

@@ -65,11 +65,13 @@ Every model call bills **your own** Pollinations balance.
 | Role | Model | Why |
 |---|---|---|
 | Reads the photo | `openai/gpt-5.4-nano` | free, and accepts `image` input |
-| Fallbacks in the dropdown | `openai/gpt-5.3-codex`, `minimax/minimax-m3.1-flash`, `openai/gpt-6.1-terra` | also free, also accept `image` input |
+| Fallbacks in the dropdown | `openai/gpt-5.3-codex`, `openai/gpt-6.1-terra` | also free, also accept `image` input |
 | Read aloud | `openai/tts-1` | free speech model |
 
-The picker is built from the same four IDs in `index.html` (`MODELS`), so a reviewer
-can see exactly which models the page can call.
+The picker is built from the same three IDs in `index.html` (`MODELS`), so a reviewer
+can see exactly which models the page can call. `minimax/minimax-m3.1-flash` was in the
+list until 11 Dec 2026; it is `paid_only: true` in the catalog, so it was removed rather
+than badge it, and the picker now holds only free models.
 
 ## Run it
 

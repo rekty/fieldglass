@@ -281,10 +281,13 @@
 
 <script>
 const GEN = "https://gen.pollinations.ai";
+/* Every entry here is free (`paid_only: false` in https://gen.pollinations.ai/models)
+   and accepts `image` input. `minimax/minimax-m3.1-flash` was removed from this list
+   on 11 Dec 2026 because the catalog marks it `paid_only: true` (issue #20400), so a
+   reviewer comparing the picker against the catalog sees only free models. */
 const MODELS = [
   "openai/gpt-5.4-nano",
   "openai/gpt-5.3-codex",
-  "minimax/minimax-m3.1-flash",
   "openai/gpt-6.1-terra",
 ];
 const TTS_MODEL = "openai/tts-1";
